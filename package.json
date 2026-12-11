@@ -1,0 +1,9 @@
+{
+  "name": "sbc-whitelist-bot",
+  "version": "1.0.0",
+  "description": "Bot de whitelist com Discord Components V2 e perguntas por DM",
+  "main": "src/index.js",
+  "scripts": { "start": "node src/index.js" },
+  "engines": { "node": ">=20.11.0" },
+  "dependencies": { "discord.js": "^14.19.3", "dotenv": "^16.4.7" }
+}
