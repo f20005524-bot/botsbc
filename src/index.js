@@ -29,6 +29,7 @@ const PROGRESS_CHANNEL_ID = process.env.WHITELIST_PROGRESS_CHANNEL_ID || '158097
 const REMOVE_ON_APPROVAL_ROLE_ID = '1579282142406512825';
 const ROBLOX_GROUP_ID = process.env.ROBLOX_GROUP_ID || '718497531';
 const ROBLOX_API_KEY = process.env.ROBLOX_API_KEY;
+const APPLICATION_TIMEOUT_MS = 15 * 60 * 1000;
 const DATA_FILE = path.join(__dirname, '..', 'data', 'whitelist.json');
 const QUESTIONS = [
   'Qual é o seu nome de usuário no Roblox?',
@@ -48,6 +49,7 @@ function loadData() {
   catch (error) { if (error.code !== 'ENOENT') console.error('Falha ao ler dados:', error); return { pending: {}, submissions: {} }; }
 }
 let data = loadData();
+const expiryTimers = new Map();
 function saveData() {
   fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
@@ -87,6 +89,55 @@ async function updateProgressLog(record, status) {
     saveData();
   } catch (error) {
     console.warn('Não foi possível atualizar o log de andamento da whitelist:', error.message);
+  }
+}
+
+function clearApplicationExpiry(userId) {
+  const timer = expiryTimers.get(userId);
+  if (timer) clearTimeout(timer);
+  expiryTimers.delete(userId);
+}
+
+function scheduleApplicationExpiry(userId, session) {
+  clearApplicationExpiry(userId);
+  const deadline = (session.lastQuestionAt || session.startedAt) + APPLICATION_TIMEOUT_MS;
+  const timer = setTimeout(() => {
+    expireApplication(userId, session).catch((error) => console.error('Falha ao expirar whitelist:', error));
+  }, Math.max(0, deadline - Date.now()));
+  timer.unref?.();
+  expiryTimers.set(userId, timer);
+}
+
+async function expireApplication(userId, expectedSession) {
+  const session = data.pending[userId];
+  if (!session || session !== expectedSession) return;
+  const deadline = (session.lastQuestionAt || session.startedAt) + APPLICATION_TIMEOUT_MS;
+  if (Date.now() < deadline) {
+    scheduleApplicationExpiry(userId, session);
+    return;
+  }
+  clearApplicationExpiry(userId);
+  delete data.pending[userId];
+  saveData();
+  await updateProgressLog(session, 'cancelled');
+  try {
+    const user = await client.users.fetch(userId);
+    await user.send(v2([container([
+      txt('## Whitelist expirada'), sep(),
+      txt('O formulário expirou porque uma pergunta ficou sem resposta por mais de 15 minutos. Para tentar novamente, inicie uma nova whitelist pelo painel do servidor.'),
+    ], 0xed4245)]));
+  } catch (error) {
+    console.warn('Não foi possível avisar por DM que a whitelist expirou:', error.message);
+  }
+}
+
+async function restoreApplicationExpiryTimers() {
+  for (const [userId, session] of Object.entries(data.pending)) {
+    if ((session.lastQuestionAt || session.startedAt) + APPLICATION_TIMEOUT_MS <= Date.now()) {
+      await expireApplication(userId, session);
+    } else {
+      scheduleApplicationExpiry(userId, session);
+    }
   }
 }
 
@@ -264,6 +315,9 @@ async function sendQuestion(user, session) {
     txt(`Sua resposta pode ter até ${answerLimit} caracteres${questionIndex === 2 ? ' para caber no apelido do servidor' : ''}.`), sep(),
     txt('Responda com uma mensagem nesta conversa. Digite **cancelar** para encerrar a candidatura.'),
   ], 0x5865f2)]));
+  session.lastQuestionAt = Date.now();
+  saveData();
+  scheduleApplicationExpiry(user.id, session);
 }
 
 async function startApplication(interaction) {
@@ -295,6 +349,7 @@ async function startApplication(interaction) {
 }
 
 async function finishApplication(user, session) {
+  clearApplicationExpiry(user.id);
   const id = `${Date.now().toString(36)}-${user.id}`;
   const submission = { id, userId: user.id, guildId: session.guildId, questions: session.questions || QUESTIONS, answers: session.answers, startedAt: session.startedAt, progressMessageId: session.progressMessageId, submittedAt: new Date().toISOString(), status: 'pending' };
   data.submissions[id] = submission;
@@ -381,11 +436,16 @@ client.on('messageCreate', async (message) => {
   if (message.author.bot || message.guild) return;
   const session = data.pending[message.author.id];
   if (!session) return;
+  if (Date.now() >= (session.lastQuestionAt || session.startedAt) + APPLICATION_TIMEOUT_MS) {
+    await expireApplication(message.author.id, session);
+    return;
+  }
   const answer = message.content.trim();
   if (!answer) return message.reply('Não consegui ler essa resposta. Envie texto, por favor.');
   if (session.answers.length === 2 && answer.length > 32) return message.reply('O nome do personagem deve ter até 32 caracteres para ser usado como apelido no servidor. Envie uma versão mais curta.');
   if (answer.length > 250) return message.reply('A resposta deve ter até 250 caracteres. Resuma e envie novamente, por favor.');
   if (answer.toLowerCase() === 'cancelar') {
+    clearApplicationExpiry(message.author.id);
     await updateProgressLog(session, 'cancelled');
     delete data.pending[message.author.id];
     saveData();
@@ -520,4 +580,5 @@ client.once('ready', () => removeWhitelistCommand().catch((error) => console.err
 client.once('ready', () => ensurePanel().catch((error) => console.error('Falha ao publicar painel automático:', error)));
 client.once('ready', () => refreshRobloxRetryButtons().catch((error) => console.error('Falha ao atualizar botões Roblox nos logs:', error)));
 client.once('ready', () => refreshPendingReviewButtons().catch((error) => console.error('Falha ao atualizar botões de análise nos logs:', error)));
+client.once('ready', () => restoreApplicationExpiryTimers().catch((error) => console.error('Falha ao restaurar prazos das whitelists:', error)));
 client.login(process.env.DISCORD_TOKEN);
