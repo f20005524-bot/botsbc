@@ -26,6 +26,7 @@ const V2 = MessageFlags.IsComponentsV2 ?? 32768;
 const PANEL_CHANNEL_ID = process.env.WHITELIST_CHANNEL_ID || '1579282278947885098';
 const LOG_CHANNEL_ID = process.env.WHITELIST_LOG_CHANNEL_ID || '1579282360799727626';
 const PROGRESS_CHANNEL_ID = process.env.WHITELIST_PROGRESS_CHANNEL_ID || '1580973563924717689';
+const WHITELIST_REVIEWER_ROLE_ID = '1579282224921190472';
 const REMOVE_ON_APPROVAL_ROLE_ID = '1579282142406512825';
 const ROBLOX_GROUP_ID = process.env.ROBLOX_GROUP_ID || '718497531';
 const ROBLOX_API_KEY = process.env.ROBLOX_API_KEY;
@@ -219,6 +220,14 @@ function reviewedMessageComponents(submission) {
     components.push(sep(), { type: 1, components: [retryButton.toJSON()] });
   }
   return components;
+}
+
+function canReviewWhitelist(interaction) {
+  if (interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return true;
+  const roles = interaction.member?.roles;
+  return Array.isArray(roles)
+    ? roles.includes(WHITELIST_REVIEWER_ROLE_ID)
+    : roles?.cache?.has(WHITELIST_REVIEWER_ROLE_ID) ?? false;
 }
 
 function decisionButtons(id) {
@@ -517,7 +526,7 @@ client.on('interactionCreate', async (interaction) => {
       const [, , action, id] = interaction.customId.split(':');
       const submission = data.submissions[id];
       if (!submission) return interaction.reply({ content: 'Esta candidatura não foi encontrada.', ephemeral: true });
-      if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({ content: 'Somente a equipe administrativa pode avaliar candidaturas.', ephemeral: true });
+      if (!canReviewWhitelist(interaction)) return interaction.reply({ content: 'Somente a equipe administrativa pode avaliar candidaturas.', ephemeral: true });
       if (submission.status !== 'pending') return interaction.reply({ content: 'Esta candidatura já foi avaliada.', ephemeral: true });
       if (action !== 'approve' && action !== 'reject') return;
       const reasonInput = new TextInputBuilder()
@@ -540,7 +549,7 @@ client.on('interactionCreate', async (interaction) => {
       const [, , action, id] = interaction.customId.split(':');
       const submission = data.submissions[id];
       if (!submission) return interaction.reply({ content: 'Esta candidatura não foi encontrada.', ephemeral: true });
-      if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({ content: 'Somente a equipe administrativa pode avaliar candidaturas.', ephemeral: true });
+      if (!canReviewWhitelist(interaction)) return interaction.reply({ content: 'Somente a equipe administrativa pode avaliar candidaturas.', ephemeral: true });
       if (submission.status !== 'pending') return interaction.reply({ content: 'Esta candidatura já foi avaliada.', ephemeral: true });
       if (action !== 'approve' && action !== 'reject') return;
       await interaction.deferUpdate();
@@ -556,7 +565,7 @@ client.on('interactionCreate', async (interaction) => {
       const [, , action, id] = interaction.customId.split(':');
       const submission = data.submissions[id];
       if (!submission) return interaction.reply({ content: 'Esta candidatura não foi encontrada.', ephemeral: true });
-      if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({ content: 'Somente a equipe administrativa pode avaliar candidaturas.', ephemeral: true });
+      if (!canReviewWhitelist(interaction)) return interaction.reply({ content: 'Somente a equipe administrativa pode avaliar candidaturas.', ephemeral: true });
       if (submission.status !== 'pending') return interaction.reply({ content: 'Esta candidatura já foi avaliada.', ephemeral: true });
       await interaction.deferReply({ ephemeral: true });
       await applyWhitelistDecision(interaction, submission, action, interaction.fields.getTextInputValue('reason').trim());
